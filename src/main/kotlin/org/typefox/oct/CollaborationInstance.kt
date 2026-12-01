@@ -7,14 +7,21 @@ import com.intellij.notification.Notifications
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.WriteAction
+import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.module.EmptyModuleType
+import com.intellij.openapi.module.JavaModuleType
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.roots.ModuleRootModificationUtil
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.openapi.vfs.findOrCreateFile
+import com.intellij.openapi.vfs.readBytes
+import com.intellij.openapi.vfs.writeBytes
 import org.typefox.oct.editor.EditorManager
 import org.typefox.oct.fileSystem.GuestPathMapper
 import org.typefox.oct.fileSystem.OCTSessionFileSystem
@@ -22,6 +29,10 @@ import org.typefox.oct.fileSystem.SessionPathMapper
 import org.typefox.oct.fileSystem.WorkspaceFileSystemService
 import org.typefox.oct.messageHandlers.BaseMessageHandler
 import org.typefox.oct.messageHandlers.OCTMessageHandler
+import org.typefox.oct.settings.OCTSettings
+import org.typefox.oct.support.gradle.GradleSupport
+import org.typefox.oct.support.java.JavaSupport
+import org.typefox.oct.support.maven.MavenSupport
 import org.typefox.oct.util.EventEmitter
 
 
@@ -95,8 +106,39 @@ class CollaborationInstance(val remoteInterface: BaseMessageHandler.BaseRemoteIn
         val rootSegment = (pathMapper as GuestPathMapper).rootSegment
         try {
             val module: Module = WriteAction.computeAndWait<Module, Throwable> {
-                ModuleManager.getInstance(project)
-                    .newNonPersistentModule(sessionData.workspace.name, EmptyModuleType.EMPTY_MODULE)
+                val moduleType : String = if(service<OCTSettings>().state.javaModuleType && JavaSupport.instance != null) JavaSupport.instance!!.getModuleType() else EmptyModuleType.EMPTY_MODULE;
+                val module: Module = ModuleManager.getInstance(project)
+                    .newNonPersistentModule(sessionData.workspace.name, moduleType);
+                if(service<OCTSettings>().state.javaModuleType && JavaSupport.instance != null) {
+                    JavaSupport.instance!!.setSdk(project, module)
+                }
+                val pomFile : VirtualFile? = VirtualFileManager.getInstance().findFileByUrl("oct://$rootSegment/$rootSegment/pom.xml")
+                if (pomFile != null && MavenSupport.instance != null) {
+                    //File Transfer to local
+                    val file2:VirtualFile = project.guessProjectDir()!!
+                    val localPomFile: VirtualFile = file2.findOrCreateFile("pom.xml")
+                    localPomFile.writeBytes(pomFile.readBytes())
+
+                    MavenSupport.instance!!.enableMavenForProject(project, localPomFile)
+                }
+
+                var gradleFile : VirtualFile? = VirtualFileManager.getInstance().findFileByUrl("oct://$rootSegment/$rootSegment/build.gradle")
+                if (gradleFile == null) {
+                    gradleFile = VirtualFileManager.getInstance().findFileByUrl("oct://$rootSegment/$rootSegment/build.gradle.kts");
+                }
+                var gradleWrapperPropertiesFile : VirtualFile? = VirtualFileManager.getInstance().findFileByUrl("oct://$rootSegment/$rootSegment/gradle/wrapper/gradle-wrapper.properties")
+                if (gradleFile != null && gradleWrapperPropertiesFile != null && GradleSupport.instance != null) {
+                    val file2:VirtualFile = project.guessProjectDir()!!
+                    val localGradleFile: VirtualFile = file2.findOrCreateFile(gradleFile.name)
+                    localGradleFile.writeBytes(gradleFile.readBytes())
+
+                    val localGradleWrapperPropertiesFile: VirtualFile = file2.findOrCreateFile("gradle/wrapper/gradle-wrapper.properties")
+                    localGradleWrapperPropertiesFile.writeBytes(gradleWrapperPropertiesFile.readBytes())
+
+                    GradleSupport.instance!!.enableGradleForProject(project, localGradleFile.toNioPath())
+                }
+
+                return@computeAndWait module;
             }
             ModuleRootModificationUtil.updateModel(module) {
                 for (entry in sessionData.workspace.folders) {

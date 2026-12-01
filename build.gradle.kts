@@ -29,6 +29,9 @@ dependencies {
         intellijIdea("2026.1.4")
         pluginVerifier()
         zipSigner()
+        bundledPlugin("com.intellij.java")
+        bundledPlugin("org.jetbrains.idea.maven")
+        bundledPlugin("com.intellij.gradle")
     }
 }
 

@@ -5,8 +5,10 @@ import com.intellij.openapi.components.PersistentStateComponent
 import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
 import com.intellij.openapi.options.Configurable
+import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.FormBuilder
+import com.jetbrains.rd.generator.nova.PredefinedType
 import javax.swing.JComponent
 import javax.swing.JPanel
 
@@ -21,13 +23,14 @@ class OCTSettingsConfigurable : Configurable {
 
   override fun isModified(): Boolean {
     val state = OCTSettings.getInstance().state
-    return !octSettingsComponent?.serverAddressField?.text.equals(state.defaultServerURL)
+    return !octSettingsComponent?.serverAddressField?.text.equals(state.defaultServerURL) || octSettingsComponent?.javaModuleType?.isSelected != state.javaModuleType
   }
 
   override fun apply() {
     val state = OCTSettings.getInstance().state
     if(octSettingsComponent?.serverAddressField != null) {
       state.defaultServerURL = octSettingsComponent!!.serverAddressField.text
+      state.javaModuleType = octSettingsComponent!!.javaModuleType.isSelected
     }
   }
 
@@ -42,14 +45,17 @@ class OCTSettingsConfigurable : Configurable {
   override fun reset() {
     val state: OCTSettings.State = OCTSettings.getInstance().state
     octSettingsComponent?.serverAddressField?.text = state.defaultServerURL
+    octSettingsComponent?.javaModuleType?.isSelected = state.javaModuleType
   }
 
 }
 
 class OCTSettingsComponent {
   val serverAddressField = JBTextField()
+  val javaModuleType = JBCheckBox()
   private var myMainPanel: JPanel? = FormBuilder.createFormBuilder()
     .addLabeledComponent("Default server address", serverAddressField, 1)
+    .addLabeledComponent("Use Java Module Type", javaModuleType, 1)
     .getPanel()
 
   fun getPanel(): JPanel? {
@@ -63,6 +69,7 @@ class OCTSettingsComponent {
 class OCTSettings : PersistentStateComponent<OCTSettings.State>  {
   class State {
     var defaultServerURL: String = "https://api.open-collab.tools/"
+    var javaModuleType: Boolean = false
     var storedUserTokens: Array<String> = arrayOf()
   }
 
