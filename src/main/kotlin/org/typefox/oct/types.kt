@@ -122,6 +122,61 @@ data class TextDocumentInsert(
     val text: String
 )
 
+// versioned document sync, see "Document synchronization" in the service process Readme
+
+data class OpenTextDocumentParams(
+    val path: String,
+    /** Identifies this opening of the document, a new value for every `document/open` */
+    val openId: Int,
+    val text: String,
+    /** The version of the buffer, incremented by one with every reported change */
+    val version: Int,
+    val eol: String?
+)
+
+data class CloseTextDocumentParams(val path: String)
+
+data class DidChangeTextDocumentParams(
+    val path: String,
+    /** The version of the buffer *after* the change */
+    val version: Int,
+    /** All changes address the buffer as it was before any of them, sorted and not overlapping */
+    val changes: List<TextDocumentInsert>
+)
+
+data class DidChangeTextSelectionParams(
+    val path: String,
+    /** The version of the buffer the offsets address */
+    val version: Int,
+    val selections: List<ClientTextSelection>
+)
+
+data class ApplyEditParams(
+    val path: String,
+    val openId: Int,
+    /** The version of the buffer the changes address */
+    val baseVersion: Int,
+    /** All changes address the buffer at [baseVersion] as it was before any of them, sorted and not overlapping */
+    val changes: List<TextDocumentInsert>
+)
+
+data class ApplyEditResult(
+    /** One of [APPLIED], [OUTDATED] and [NOT_OPEN] */
+    val result: String
+) {
+    companion object {
+        const val APPLIED = "applied"
+        const val OUTDATED = "outdated"
+        const val NOT_OPEN = "notOpen"
+    }
+}
+
+data class GetBufferParams(val path: String, val openId: Int)
+
+data class DocumentBuffer(val text: String, val version: Int)
+
+data class ServiceProcessError(val message: String, val stack: String?)
+
 
 data class FileChangeEvent(
     val changes: Array<FileChange>

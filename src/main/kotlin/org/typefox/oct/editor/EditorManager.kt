@@ -1,12 +1,10 @@
 package org.typefox.oct.editor
 
-import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.invokeLater
-import com.intellij.openapi.util.Computable
-import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
-import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.LogicalPosition
 import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.editor.event.EditorFactoryEvent
@@ -20,30 +18,34 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.TextEditor
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.util.Disposer
 import com.intellij.ui.JBColor
 import org.typefox.oct.ClientTextSelection
 import org.typefox.oct.OCTSessionService
 import org.typefox.oct.fileSystem.SessionPathMapper
-import org.typefox.oct.messageHandlers.OCTMessageHandler
-import org.typefox.oct.TextDocumentInsert
 import java.awt.Color
 import java.awt.Graphics
-import java.io.FileNotFoundException
 
 class EditorManager(
-    private val octService: OCTMessageHandler.OCTService,
+    private val documentSync: DocumentSyncManager,
     val project: Project,
     private val pathMapper: SessionPathMapper
 ) :
     EditorFactoryListener {
     private val editors: MutableMap<String, Editor> = mutableMapOf()
     private val cursorDecorations: MutableMap<String, Array<PeerCursorDecoration>> = mutableMapOf()
-    private val documentListeners: MutableMap<String, EditorDocumentListener> = mutableMapOf()
+    /** Removes the listeners of an editor when it is released */
+    private val editorDisposables: MutableMap<Editor, Disposable> = mutableMapOf()
 
     var followingPeerId: String? = null
 
     init {
+        // The collaboration instance can be created on a background thread, while editors and
+        // the document sync are only touched on the EDT
+        invokeLater { registerOpenEditors() }
+    }
+
+    private fun registerOpenEditors() {
         FileEditorManager.getInstance(project).allEditors.forEach {
             val editor: Editor? = when (it) {
                 is TextEditor ->  it.editor
@@ -63,24 +65,37 @@ class EditorManager(
         registerEditor(event.editor)
     }
 
+    // The document stays synced when its last editor is released: a guest may still edit it, and
+    // OCP has no signal for a peer closing an editor. It is synced until the session ends.
     override fun editorReleased(event: EditorFactoryEvent) {
+        editorDisposables.remove(event.editor)?.let(Disposer::dispose)
         val path = octPathFromEditor(event.editor) ?: return
-        clearPeerDecorations(path, event.editor)
-        editors.remove(path)
-        documentListeners.remove(path)?.let { event.editor.document.removeDocumentListener(it) }
+        if (editors[path] === event.editor) {
+            clearPeerDecorations(path, event.editor)
+            val otherEditor = EditorFactory.getInstance().getEditors(event.editor.document, project)
+                .firstOrNull { it !== event.editor && editorDisposables.containsKey(it) }
+            if (otherEditor != null) {
+                editors[path] = otherEditor
+            } else {
+                editors.remove(path)
+            }
+        }
     }
 
     private fun registerEditor(editor: Editor) {
+        if (editor.project != project || editorDisposables.containsKey(editor)) return
         val path = octPathFromEditor(editor) ?: return
 
+        val disposable = Disposer.newDisposable("OCT editor listeners")
+        // Fails once the session has ended
+        if (!Disposer.tryRegister(documentSync, disposable)) return
+
         editors[path] = editor
-
-        octService.openDocument("text", path, editor.document.text)
-
-        documentListeners[path] = EditorDocumentListener(octService, path, editor.project!!)
-        editor.document.addDocumentListener(documentListeners[path]!!, project)
-        editor.caretModel.addCaretListener(EditorCaretListener(octService, path))
-        editor.selectionModel.addSelectionListener(EditorSelectionListener(octService, path))
+        documentSync.track(path, editor.document)
+        editorDisposables[editor] = disposable
+        val reporter = EditorSelectionReporter(documentSync, editor)
+        editor.caretModel.addCaretListener(reporter, disposable)
+        editor.selectionModel.addSelectionListener(reporter, disposable)
     }
 
     fun updateTextSelection(path: String, selections: Array<ClientTextSelection>) {
@@ -151,37 +166,6 @@ class EditorManager(
         }
     }
 
-    // Notifications arrive on lsp4j's single message-reader thread, one at a time, in order.
-    // Queuing the write via invokeLater (instead of the blocking WriteCommandAction, which does
-    // invokeAndWait) lets that thread return immediately to keep draining incoming messages —
-    // otherwise it can deadlock against the EDT (e.g. a read action blocked on a network round
-    // trip that only this same reader thread can complete). Swing's event queue is FIFO, and
-    // this method is only ever called sequentially from that one thread, so update order is
-    // still preserved across invocations.
-    fun updateDocument(path: String, updates: Array<TextDocumentInsert>) {
-        invokeLater {
-            val virtualFile = findFileByRelativePath(path)
-            val document = FileDocumentManager.getInstance().getDocument(virtualFile)
-                ?: throw IllegalStateException("Document for file $path not found")
-
-            WriteCommandAction.runWriteCommandAction(project) {
-                val listener = documentListeners[path]
-                listener?.sendUpdates = false
-                try {
-                    for (update in updates) {
-                        document.replaceString(
-                            update.startOffset,
-                            update.endOffset ?: update.startOffset,
-                            update.text.replace("\r\n", "\n")
-                        )
-                    }
-                } finally {
-                    listener?.sendUpdates = true
-                }
-            }
-        }
-    }
-
     private fun octPathFromEditor(editor: Editor): String? =
         editor.virtualFile?.let { pathMapper.toProtocolPath(it) }
 
@@ -193,16 +177,15 @@ class EditorManager(
         followingPeerId = null
     }
 
+    /**
+     * A guest opened [path]: sync it, even if the host has no editor for it.
+     */
     fun guestOpenedEditor(path: String) {
-        val document = ApplicationManager.getApplication().runReadAction(Computable {
-            FileDocumentManager.getInstance().getDocument(findFileByRelativePath(path))
-        })
-
-        octService.openDocument("text", path, document!!.text)
-    }
-
-    private fun findFileByRelativePath(path: String): VirtualFile {
-        return pathMapper.toVirtualFile(path) ?: throw FileNotFoundException("File not found: $path")
+        invokeLater {
+            val file = pathMapper.toVirtualFile(path) ?: return@invokeLater
+            val document = FileDocumentManager.getInstance().getDocument(file) ?: return@invokeLater
+            documentSync.track(path, document)
+        }
     }
 }
 

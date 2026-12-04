@@ -14,7 +14,9 @@ import com.intellij.openapi.module.Module
 import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ModuleRootModificationUtil
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VirtualFileManager
+import org.typefox.oct.editor.DocumentSyncManager
 import org.typefox.oct.editor.EditorManager
 import org.typefox.oct.fileSystem.GuestPathMapper
 import org.typefox.oct.fileSystem.OCTSessionFileSystem
@@ -40,8 +42,13 @@ class CollaborationInstance(val remoteInterface: BaseMessageHandler.BaseRemoteIn
         GuestPathMapper(fileSystem, rootSegment)
     }
 
-    private val editorManager: EditorManager = EditorManager(
+    val documentSync: DocumentSyncManager = DocumentSyncManager(
         remoteInterface as OCTMessageHandler.OCTService,
+        project
+    ).also { Disposer.register(this, it) }
+
+    private val editorManager: EditorManager = EditorManager(
+        documentSync,
         project,
         pathMapper
     )
@@ -62,10 +69,6 @@ class CollaborationInstance(val remoteInterface: BaseMessageHandler.BaseRemoteIn
 
     fun updateTextSelection(url: String, selections: Array<ClientTextSelection>) {
         editorManager.updateTextSelection(url, selections)
-    }
-
-    fun updateDocument(url: String, updates: Array<TextDocumentInsert>) {
-        editorManager.updateDocument(url, updates)
     }
 
     fun initPeers(initData: InitData) {

@@ -1,4 +1,5 @@
 import org.apache.tools.ant.taskdefs.condition.Os
+import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.net.URI
 import java.util.Base64
@@ -23,12 +24,20 @@ dependencies {
     implementation("org.eclipse.lsp4j:org.eclipse.lsp4j.jsonrpc:0.24.0")
     implementation("org.msgpack:jackson-dataformat-msgpack:0.9.12")
     implementation("org.msgpack:msgpack-core:0.9.9")
-    implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.18.3")
+    implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.18.3") {
+        // The IDE provides the Kotlin standard library (see kotlin.stdlib.default.dependency in
+        // gradle.properties). A bundled older one breaks the IDE's coroutines, e.g. in tests.
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
+    }
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.opentest4j:opentest4j:1.3.0")
 
     intellijPlatform {
         intellijIdea("2026.1.4")
         pluginVerifier()
         zipSigner()
+        testFramework(TestFrameworkType.Platform)
     }
 }
 
@@ -88,7 +97,7 @@ val octProjectPath = (project.findProperty("org.typefox.oct-project-path") as St
 // oct-service-process can't be built per-OS by a JetBrains plugin release, so when no local
 // open-collaboration-tools checkout is configured, download the prebuilt executable for every
 // supported OS from the open-collaboration-tools GitHub release instead.
-val octServiceProcessVersion = "0.3.1"
+val octServiceProcessVersion = "0.4.0"
 val octServiceProcessReleaseUrl =
     "https://github.com/eclipse-oct/open-collaboration-tools/releases/download/service-process-v$octServiceProcessVersion"
 
@@ -100,26 +109,36 @@ val serviceProcessTargets = listOf(
     ServiceProcessTarget("mac", "macos-x64", ""),
 )
 
+// Records which release the executables in src/main/resources/bin come from, so that changing
+// octServiceProcessVersion downloads them again. Deleted when a local build is copied there.
+val serviceProcessVersionMarker = file("$projectDir/src/main/resources/bin/service-process-version")
+
 tasks.register("downloadServiceProcessExecutables") {
     val outputDir = file("$projectDir/src/main/resources/bin")
+    val version = octServiceProcessVersion
+    val versionMarker = serviceProcessVersionMarker
     val downloads = serviceProcessTargets.map { target ->
-        val assetName = "oct-service-process-$octServiceProcessVersion-${target.assetSuffix}"
+        val assetName = "oct-service-process-$version-${target.assetSuffix}"
         val url = "$octServiceProcessReleaseUrl/$assetName"
         val destFile = File(outputDir, "${target.os}/oct-service-process${target.executableSuffix}")
         url to destFile
     }
-    inputs.property("octServiceProcessVersion", octServiceProcessVersion)
-    outputs.files(downloads.map { it.second })
-    outputs.upToDateWhen { downloads.all { (_, destFile) -> destFile.exists() } }
+    inputs.property("octServiceProcessVersion", version)
+    outputs.files(downloads.map { it.second } + versionMarker)
+    outputs.upToDateWhen {
+        versionMarker.exists() && versionMarker.readText() == version && downloads.all { (_, destFile) -> destFile.exists() }
+    }
     doLast {
+        val current = versionMarker.exists() && versionMarker.readText() == version
         downloads.forEach { (url, destFile) ->
-            if (destFile.exists()) return@forEach
+            if (current && destFile.exists()) return@forEach
             destFile.parentFile.mkdirs()
             URI(url).toURL().openStream().use { input ->
                 destFile.outputStream().use { output -> input.copyTo(output) }
             }
             destFile.setExecutable(true)
         }
+        versionMarker.writeText(version)
     }
 }
 
@@ -136,6 +155,8 @@ tasks.register<Copy>("copyLocalExecutableToResources") {
     }
     from("${octProjectPath}/packages/open-collaboration-service-process/bin/$executableName")
     into("$projectDir/src/main/resources/bin/$currentOs")
+    val versionMarker = serviceProcessVersionMarker
+    doLast { versionMarker.delete() }
 }
 
 tasks.register("copyExecutableToResources") {

@@ -34,12 +34,16 @@ class OCTMessageHandler(serverUrl: String, onSessionCreated: EventEmitter<Collab
         fun createRoom(workspace: Workspace): CompletableFuture<SessionData>
         @JsonRequest(value = "room/closeSession")
         fun closeSession(): CompletableFuture<Unit>
-        @JsonNotification(value = "awareness/openDocument")
-        fun openDocument(type: String, documentUri: String, text: String): CompletableFuture<Unit>
-        @JsonNotification(value = "awareness/updateTextSelection")
-        fun updateTextSelection(path: String, textSelections: Array<ClientTextSelection>): CompletableFuture<Unit>
-        @JsonNotification(value = "awareness/updateDocument")
-        fun updateDocument(path: String, updates: Array<TextDocumentInsert>): CompletableFuture<Unit>
+        // The document/* messages are requests, so that the service process can answer an error.
+        // They are handled in the order they were sent, so never wait for an answer before sending the next.
+        @JsonRequest(value = "document/open")
+        fun openTextDocument(params: OpenTextDocumentParams): CompletableFuture<Void>
+        @JsonRequest(value = "document/close")
+        fun closeTextDocument(params: CloseTextDocumentParams): CompletableFuture<Void>
+        @JsonRequest(value = "document/didChange")
+        fun didChangeTextDocument(params: DidChangeTextDocumentParams): CompletableFuture<Void>
+        @JsonRequest(value = "document/didChangeSelection")
+        fun didChangeTextSelection(params: DidChangeTextSelectionParams): CompletableFuture<Void>
         @JsonRequest(value = "awareness/getDocumentContent")
         fun getDocumentContent(path: String): CompletableFuture<FileContent?>
     }
@@ -51,9 +55,9 @@ class OCTMessageHandler(serverUrl: String, onSessionCreated: EventEmitter<Collab
     }
 
     @JsonNotification
-    fun error(error: String, stack: String?) {
-        printlnError(error)
-        printlnError(stack ?: "")
+    fun error(error: ServiceProcessError) {
+        printlnError(error.message)
+        error.stack?.let { printlnError(it) }
     }
 
     @JsonRequest(value = "room/joinSessionRequest")
@@ -113,10 +117,15 @@ class OCTMessageHandler(serverUrl: String, onSessionCreated: EventEmitter<Collab
         collaborationInstance?.updateTextSelection(url, selections)
     }
 
-    @JsonNotification(value = "awareness/updateDocument")
-    fun updateDocument(url: String, updates: Array<TextDocumentInsert>) {
-        collaborationInstance?.updateDocument(url, updates)
-    }
+    @JsonRequest(value = "document/applyEdit")
+    fun applyEdit(params: ApplyEditParams): CompletableFuture<ApplyEditResult> =
+        collaborationInstance?.documentSync?.applyEdit(params)
+            ?: CompletableFuture.completedFuture(ApplyEditResult(ApplyEditResult.NOT_OPEN))
+
+    @JsonRequest(value = "document/getBuffer")
+    fun getBuffer(params: GetBufferParams): CompletableFuture<DocumentBuffer?> =
+        collaborationInstance?.documentSync?.getBuffer(params)
+            ?: CompletableFuture.completedFuture(null)
 
     @JsonNotification
     fun editorOpened(documentPath: String, peerId: String) {
