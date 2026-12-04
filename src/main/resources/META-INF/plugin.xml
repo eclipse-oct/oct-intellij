@@ -20,6 +20,14 @@
   <!-- Product and plugin compatibility requirements.
        Read more: https://plugins.jetbrains.com/docs/intellij/plugin-compatibility.html -->
   <depends>com.intellij.modules.platform</depends>
+  <!-- Shares the JVM project model (modules, libraries, JDK) with guests. Optional, so that the
+       plugin keeps working in IDEs without Java support. -->
+  <depends optional="true" config-file="oct-jvm.xml">com.intellij.java</depends>
+
+  <extensionPoints>
+    <extensionPoint qualifiedName="org.typefox.oct.projectModelSupport"
+                    interface="org.typefox.oct.projectModel.ProjectModelSupport" dynamic="true"/>
+  </extensionPoints>
 
   <!-- Extension points defined by the plugin.
        Read more: https://plugins.jetbrains.com/docs/intellij/plugin-extension-points.html -->
@@ -42,6 +50,11 @@
       <action id="org.typefox.oct.LogoutAction" class="org.typefox.oct.actions.LogoutAction" text="OCT Logout"
               description="Logout from oct"/>
     </group>
+    <action id="org.typefox.oct.DumpJvmProjectModel" class="org.typefox.oct.projectModel.DumpJvmProjectModelAction"
+            text="Dump OCT JVM Project Model" internal="true"
+            description="Write the JVM project model that OCT would send to guests as JSON, with size statistics">
+      <add-to-group group-id="Internal"/>
+    </action>
   </actions>
   <extensions defaultExtensionNs="com.intellij">
 
