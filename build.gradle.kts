@@ -35,9 +35,12 @@ dependencies {
 
     intellijPlatform {
         intellijIdea("2026.1.4")
+        // Optional at runtime (see oct-jvm.xml): the JVM project model is only shared in IDEs with Java support.
+        bundledPlugin("com.intellij.java")
         pluginVerifier()
         zipSigner()
         testFramework(TestFrameworkType.Platform)
+        testFramework(TestFrameworkType.Plugin.Java)
     }
 }
 

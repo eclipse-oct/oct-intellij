@@ -122,7 +122,8 @@ class OCTServiceProcess(private val serverUrl: String, val messageHandlers: List
 }
 
 val binaryDataTypes: Array<Class<*>> = arrayOf(
-    FileContent::class.java
+    FileContent::class.java,
+    org.typefox.oct.projectModel.ArtifactChunk::class.java,
 )
 
 class BinaryDataAdapter<T>(private val type: Class<T>) : TypeAdapter<T>() {

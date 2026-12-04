@@ -1,0 +1,6 @@
+<!-- Loaded only if the Java plugin is present (see the optional dependency in plugin.xml). -->
+<idea-plugin>
+  <extensions defaultExtensionNs="org.typefox.oct">
+    <projectModelSupport implementation="org.typefox.oct.projectModel.java.JavaProjectModelSupport"/>
+  </extensions>
+</idea-plugin>
