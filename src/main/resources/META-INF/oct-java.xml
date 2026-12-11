@@ -1,0 +1,24 @@
+<!-- Loaded only if the Java plugin is present (see the optional dependency in plugin.xml).
+     Registers the whole Java project model feature, package org.typefox.oct.javaProjectModel. -->
+<idea-plugin>
+  <extensions defaultExtensionNs="org.typefox.oct">
+    <sessionExtension implementation="org.typefox.oct.javaProjectModel.JavaProjectModelExtension"/>
+  </extensions>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <applicationService serviceImplementation="org.typefox.oct.javaProjectModel.JavaProjectModelSettings"/>
+    <applicationConfigurable
+      parentId="org.typefox.oct.settings.OCTSettingsConfigurable"
+      instance="org.typefox.oct.javaProjectModel.JavaProjectModelConfigurable"
+      id="org.typefox.oct.javaProjectModel.JavaProjectModelConfigurable"
+      displayName="Java Project Model"/>
+  </extensions>
+
+  <actions>
+    <action id="org.typefox.oct.DumpJavaProjectModel" class="org.typefox.oct.javaProjectModel.DumpJavaProjectModelAction"
+            text="Dump OCT Java Project Model" internal="true"
+            description="Write the Java project model that OCT would send to guests as JSON, with size statistics">
+      <add-to-group group-id="Internal"/>
+    </action>
+  </actions>
+</idea-plugin>

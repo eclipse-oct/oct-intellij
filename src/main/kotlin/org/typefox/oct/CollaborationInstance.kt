@@ -29,12 +29,12 @@ import org.typefox.oct.util.EventEmitter
 
 class CollaborationInstance(val remoteInterface: BaseMessageHandler.BaseRemoteInterface,
                             val project: Project,
-                            private val sessionData: SessionData,
+                            val sessionData: SessionData,
                             val isHost: Boolean) : Disposable {
 
     val workspaceFileSystem: WorkspaceFileSystemService = project.getService(WorkspaceFileSystemService::class.java)
 
-    private val pathMapper: SessionPathMapper = if (isHost) {
+    val pathMapper: SessionPathMapper = if (isHost) {
         workspaceFileSystem
     } else {
         val fileSystem = VirtualFileManager.getInstance().getFileSystem("oct") as OCTSessionFileSystem
@@ -62,10 +62,26 @@ class CollaborationInstance(val remoteInterface: BaseMessageHandler.BaseRemoteIn
 
     val onPeersChanged = EventEmitter<Unit?>()
 
+    /** Guest: the module whose content roots are the shared folders. */
+    private var sharedFoldersModule: Module? = null
+
+    /** The sessions of the registered [SessionExtension]s. Created last: they may use everything above. */
+    private val extensionSessions: List<ExtensionSession> = SessionExtension.all().mapNotNull { extension ->
+        extension.sessionStarted(this)?.also { Disposer.register(this, it) }
+    }
+
     init {
+        extensionSessions.forEach { it.allSessionsStarted() }
         EditorFactory.getInstance().addEditorFactoryListener(editorManager, this)
         println("initialized collaboration instance")
     }
+
+    /** The session of the extension whose [ExtensionSession] has the given type, if it takes part in this session. */
+    fun <T : ExtensionSession> extensionSession(type: Class<T>): T? = extensionSessions.firstOrNull { type.isInstance(it) }?.let(type::cast)
+
+    /** Display name of a peer, or `null` if it isn't (or no longer) in the session. */
+    fun peerName(peerId: String): String? =
+        (guests + listOfNotNull(host)).find { it.id == peerId }?.name
 
     fun updateTextSelection(url: String, selections: Array<ClientTextSelection>) {
         editorManager.updateTextSelection(url, selections)
@@ -76,6 +92,9 @@ class CollaborationInstance(val remoteInterface: BaseMessageHandler.BaseRemoteIn
         host = initData.host
         if(!isHost) {
             mountSharedFolders()
+            sharedFoldersModule?.let { module ->
+                extensionSessions.forEach { it.sharedFoldersMounted(initData.host.id, module) }
+            }
         }
         onPeersChanged.fire(null)
     }
@@ -93,7 +112,11 @@ class CollaborationInstance(val remoteInterface: BaseMessageHandler.BaseRemoteIn
         this.onPeersChanged.fire(Unit)
     }
 
-    /** Adds the shared folders (already registered with the oct VFS in [pathMapper]'s init) as content roots of a synthetic module. */
+    /**
+     * Adds the shared folders (already registered with the oct VFS in [pathMapper]'s init) as content
+     * roots of a synthetic module. Extensions may take it over (see [ExtensionSession.sharedFoldersMounted]):
+     * the Java project model adds the host's modules, and this module keeps the folders no module covers.
+     */
     private fun mountSharedFolders() {
         val rootSegment = (pathMapper as GuestPathMapper).rootSegment
         try {
@@ -108,6 +131,7 @@ class CollaborationInstance(val remoteInterface: BaseMessageHandler.BaseRemoteIn
                     it.addContentEntry(root)
                 }
             }
+            sharedFoldersModule = module
         } catch (e: Throwable) {
             createErrorNotification(e)
             this.dispose()

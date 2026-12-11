@@ -20,7 +20,7 @@ import kotlin.io.path.Path
 @Service(Service.Level.PROJECT)
 class WorkspaceFileSystemService(private val project: Project) : SessionPathMapper {
 
-    private var roots: Map<String, VirtualFile> = emptyMap()
+    private var mapper = SharedRootsPathMapper(emptyMap())
 
     /**
      * Selects the roots to share for this session: the project base dir, plus any module content
@@ -28,6 +28,13 @@ class WorkspaceFileSystemService(private val project: Project) : SessionPathMapp
      * one root, not one per module - see eclipse-oct/oct-intellij#3), with root names uniquified.
      */
     fun createWorkspace(): Workspace {
+        val newRoots = selectRoots()
+        mapper = SharedRootsPathMapper(newRoots)
+        return Workspace(project.name, newRoots.keys.toTypedArray())
+    }
+
+    /** The roots [createWorkspace] would share, by protocol name. Doesn't change the current session's roots. */
+    fun selectRoots(): Map<String, VirtualFile> {
         val candidates = LinkedHashSet<VirtualFile>()
         project.basePath?.let { basePath ->
             VirtualFileManager.getInstance().findFileByNioPath(Path(basePath))?.let { candidates.add(it) }
@@ -52,9 +59,7 @@ class WorkspaceFileSystemService(private val project: Project) : SessionPathMapp
             }
             newRoots[name] = root
         }
-        roots = newRoots
-
-        return Workspace(project.name, newRoots.keys.toTypedArray())
+        return newRoots
     }
 
     fun stat(path: String): FileSystemStat? {
@@ -134,38 +139,12 @@ class WorkspaceFileSystemService(private val project: Project) : SessionPathMapp
         }
     }
 
-    override fun toVirtualFile(protocolPath: String): VirtualFile? {
-        val slashIndex = protocolPath.indexOf('/')
-        val rootName = if (slashIndex < 0) protocolPath else protocolPath.substring(0, slashIndex)
-        val rest = if (slashIndex < 0) "" else protocolPath.substring(slashIndex + 1)
+    override fun toVirtualFile(protocolPath: String): VirtualFile? = mapper.toVirtualFile(protocolPath)
 
-        val root = roots[rootName] ?: return null
-        val file = if (rest.isEmpty()) root else (root.findFileByRelativePath(rest) ?: return null)
-
-        // Guards against path traversal escaping the shared root (e.g. "root/../../etc/passwd").
-        return if (VfsUtilCore.isAncestor(root, file, false)) file else null
-    }
-
-    override fun toProtocolPath(file: VirtualFile): String? {
-        for ((name, root) in roots) {
-            if (VfsUtilCore.isAncestor(root, file, false)) {
-                val rel = VfsUtilCore.getRelativePath(file, root)
-                return if (rel.isNullOrEmpty()) name else "$name/$rel"
-            }
-        }
-        return null
-    }
+    override fun toProtocolPath(file: VirtualFile): String? = mapper.toProtocolPath(file)
 
     /** String-based variant used by [OCTFileListener], which only has a raw path, not a (possibly already-deleted) VirtualFile. */
-    fun toProtocolPath(absolutePath: String): String? {
-        val normalized = absolutePath.replace("\\", "/")
-        for ((name, root) in roots) {
-            val rootPath = root.path
-            if (normalized == rootPath) return name
-            if (normalized.startsWith("$rootPath/")) return "$name/${normalized.substring(rootPath.length + 1)}"
-        }
-        return null
-    }
+    fun toProtocolPath(absolutePath: String): String? = mapper.toProtocolPath(absolutePath)
 
     private fun splitParent(protocolPath: String): Pair<String, String> {
         val slashIndex = protocolPath.lastIndexOf('/')

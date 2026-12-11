@@ -21,14 +21,14 @@ class OCTSettingsConfigurable : Configurable {
 
   override fun isModified(): Boolean {
     val state = OCTSettings.getInstance().state
-    return !octSettingsComponent?.serverAddressField?.text.equals(state.defaultServerURL)
+    val component = octSettingsComponent ?: return false
+    return component.serverAddressField.text != state.defaultServerURL
   }
 
   override fun apply() {
     val state = OCTSettings.getInstance().state
-    if(octSettingsComponent?.serverAddressField != null) {
-      state.defaultServerURL = octSettingsComponent!!.serverAddressField.text
-    }
+    val component = octSettingsComponent ?: return
+    state.defaultServerURL = component.serverAddressField.text
   }
 
   override fun getDisplayName(): String {
@@ -41,15 +41,18 @@ class OCTSettingsConfigurable : Configurable {
 
   override fun reset() {
     val state: OCTSettings.State = OCTSettings.getInstance().state
-    octSettingsComponent?.serverAddressField?.text = state.defaultServerURL
+    val component = octSettingsComponent ?: return
+    component.serverAddressField.text = state.defaultServerURL
   }
 
 }
 
 class OCTSettingsComponent {
   val serverAddressField = JBTextField()
+
   private var myMainPanel: JPanel? = FormBuilder.createFormBuilder()
     .addLabeledComponent("Default server address", serverAddressField, 1)
+    .addComponentFillVertically(JPanel(), 0)
     .getPanel()
 
   fun getPanel(): JPanel? {
@@ -91,6 +94,4 @@ class OCTSettings : PersistentStateComponent<OCTSettings.State>  {
   }
 
 }
-
-
 

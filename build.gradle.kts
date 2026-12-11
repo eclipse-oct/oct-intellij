@@ -35,9 +35,12 @@ dependencies {
 
     intellijPlatform {
         intellijIdea("2026.1.4")
+        // Optional at runtime (see oct-java.xml): the Java project model is only shared in IDEs with Java support.
+        bundledPlugin("com.intellij.java")
         pluginVerifier()
         zipSigner()
         testFramework(TestFrameworkType.Platform)
+        testFramework(TestFrameworkType.Plugin.Java)
     }
 }
 
@@ -52,6 +55,12 @@ intellijPlatform {
 intellijPlatformTesting {
     runIde {
         register("runIde2") {
+            task {
+                // Debug port for `runIde2 --debug-jvm`, so it can run alongside runIde on 5005
+                debugOptions {
+                    port.set(5006)
+                }
+            }
             prepareSandboxTask {
                 // Set the custom sandbox path
                 sandboxDirectory.set(layout.buildDirectory.dir("idea-sandbox-2"))

@@ -12,6 +12,7 @@ import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
+import com.intellij.openapi.diagnostic.logger
 import com.jetbrains.rd.util.printlnError
 import org.eclipse.lsp4j.jsonrpc.Endpoint
 import org.eclipse.lsp4j.jsonrpc.services.JsonNotification
@@ -154,6 +155,8 @@ class OCTMessageHandler(serverUrl: String, onSessionCreated: EventEmitter<Collab
     }
 }
 
+private val LOG = logger<BaseMessageHandler>()
+
 abstract class BaseMessageHandler(val serverUrl: String, onSessionCreated: EventEmitter<CollaborationInstance>): Endpoint {
 
     protected var collaborationInstance: CollaborationInstance? = null
@@ -175,7 +178,12 @@ abstract class BaseMessageHandler(val serverUrl: String, onSessionCreated: Event
         throw RuntimeException("unhandled request $method")
     }
 
+    /**
+     * Notifications without a handler are ignored: peers broadcast the messages of optional features
+     * (see [org.typefox.oct.SessionExtension]) also to peers that don't have them. lsp4j calls this
+     * on every handler, so it must not throw.
+     */
     override fun notify(method: String?, parameter: Any?) {
-        throw RuntimeException("unhandled notification $method")
+        LOG.debug("Ignoring notification without a handler: $method")
     }
 }

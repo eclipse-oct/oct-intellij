@@ -1,0 +1,61 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "runIde",
+            "detail": "Start IntelliJ with the plugin installed (no debugger)",
+            "type": "shell",
+            "command": "./gradlew runIde --console=plain",
+            "windows": { "command": ".\\gradlew.bat runIde --console=plain" },
+            "isBackground": true,
+            "problemMatcher": [],
+            "presentation": { "panel": "dedicated", "clear": true }
+        },
+        {
+            "label": "runIde2",
+            "detail": "Start a second IntelliJ instance with a separate sandbox (for testing collaboration)",
+            "type": "shell",
+            "command": "./gradlew runIde2 --console=plain",
+            "windows": { "command": ".\\gradlew.bat runIde2 --console=plain" },
+            "isBackground": true,
+            "problemMatcher": [],
+            "presentation": { "panel": "dedicated", "clear": true }
+        },
+        {
+            "label": "runIde (debug)",
+            "detail": "Start IntelliJ suspended, waiting for a debugger on port 5005",
+            "type": "shell",
+            "command": "./gradlew runIde --debug-jvm --console=plain",
+            "windows": { "command": ".\\gradlew.bat runIde --debug-jvm --console=plain" },
+            "isBackground": true,
+            "presentation": { "panel": "dedicated", "clear": true },
+            "problemMatcher": {
+                "owner": "gradle-runIde",
+                "pattern": { "regexp": "^__never_matches__$" },
+                "background": {
+                    "activeBegins": true,
+                    "beginsPattern": "^> Task ",
+                    "endsPattern": "Listening for transport dt_socket at address"
+                }
+            }
+        },
+        {
+            "label": "runIde2 (debug)",
+            "detail": "Start a second IntelliJ instance (separate sandbox) suspended, waiting for a debugger on port 5006",
+            "type": "shell",
+            "command": "./gradlew runIde2 --debug-jvm --console=plain",
+            "windows": { "command": ".\\gradlew.bat runIde2 --debug-jvm --console=plain" },
+            "isBackground": true,
+            "presentation": { "panel": "dedicated", "clear": true },
+            "problemMatcher": {
+                "owner": "gradle-runIde2",
+                "pattern": { "regexp": "^__never_matches__$" },
+                "background": {
+                    "activeBegins": true,
+                    "beginsPattern": "^> Task ",
+                    "endsPattern": "Listening for transport dt_socket at address"
+                }
+            }
+        }
+    ]
+}

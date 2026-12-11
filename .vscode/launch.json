@@ -1,0 +1,21 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Debug Plugin in IntelliJ",
+            "type": "java",
+            "request": "attach",
+            "hostName": "localhost",
+            "port": 5005,
+            "preLaunchTask": "runIde (debug)"
+        },
+        {
+            "name": "Debug Plugin in Second IntelliJ Instance",
+            "type": "java",
+            "request": "attach",
+            "hostName": "localhost",
+            "port": 5006,
+            "preLaunchTask": "runIde2 (debug)"
+        }
+    ]
+}

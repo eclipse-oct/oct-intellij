@@ -26,11 +26,13 @@ import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.Task
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.util.io.systemIndependentPath
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 
+/** The built-in handlers. Optional features add theirs through [SessionExtension.createMessageHandler]. */
 val messageHandlers: Array<Class<out BaseMessageHandler>> = arrayOf(
     FileSystemMessageHandler::class.java,
-    OCTMessageHandler::class.java
+    OCTMessageHandler::class.java,
 )
 
 @Service
@@ -45,6 +47,10 @@ class OCTSessionService() {
     var onSessionCreated: EventEmitter<CollaborationInstance> = EventEmitter()
     var onSessionClosed: EventEmitter<Project> = EventEmitter()
 
+    /** A room is being created or joined, but the session isn't set up yet. */
+    @Volatile
+    private var sessionStarting = false
+
     fun hasOpenSession(project: Project): Boolean {
         return currentCollaborationInstances.containsKey(project)
     }
@@ -54,7 +60,9 @@ class OCTSessionService() {
         if (currentCollaborationInstances.contains(project)) {
             return
         }
-
+        if (!beginSession()) {
+            return
+        }
 
         val serverUrl = service<OCTSettings>().state.defaultServerURL
 
@@ -63,12 +71,14 @@ class OCTSessionService() {
         }
         val currentProcess = currentProcesses[project]!!
 
-        SessionCreationTask(project, "Creating room...",
-            currentProcess.getOctService<OCTMessageHandler.OCTService>().createRoom(workspace)
-                .exceptionally {
-                    createErrorNotification(it, "Error Creating Room")
-                    null
-                }) { sessionData ->
+        val roomFuture = currentProcess.getOctService<OCTMessageHandler.OCTService>().createRoom(workspace)
+        roomFuture.whenComplete { _, error ->
+            if (error != null) {
+                sessionStarting = false
+                if (error !is CancellationException) createErrorNotification(error, "Error Creating Room")
+            }
+        }
+        SessionCreationTask(project, "Creating room...", roomFuture) { sessionData ->
                     val roomCreatedNotification =
                         Notification("Oct-Notifications", "Hosted session", NotificationType.INFORMATION)
                     roomCreatedNotification.addAction(CopyRoomTokenAction(sessionData.roomId) {
@@ -85,13 +95,24 @@ class OCTSessionService() {
 
     fun joinRoom(roomToken: String, project: Project?) {
 
+        if (!beginSession()) {
+            return
+        }
+
         // TODO add parsing for serverUrl#id
         val serverUrl = service<OCTSettings>().state.defaultServerURL
 
         val currentProcess = createServiceProcess(serverUrl)
 
-        SessionCreationTask(project, "Joining room...", currentProcess.getOctService<OCTMessageHandler.OCTService>()
-            .joinRoom(roomToken)) { sessionData ->
+        val joinFuture = currentProcess.getOctService<OCTMessageHandler.OCTService>().joinRoom(roomToken)
+        joinFuture.whenComplete { _, error ->
+            if (error != null) {
+                sessionStarting = false
+                Disposer.dispose(currentProcess)
+                if (error !is CancellationException) createErrorNotification(error, "Error Joining Room")
+            }
+        }
+        SessionCreationTask(project, "Joining room...", joinFuture) { sessionData ->
                 ApplicationManager.getApplication().invokeLater {
                     val projectDir = createTempDirectory(sessionData.workspace.name)
                     val newProject = ProjectManager.getInstance().loadAndOpenProject(projectDir.pathString)
@@ -101,6 +122,8 @@ class OCTSessionService() {
                         sessionCreated(sessionData, serverUrl, newProject, false)
                         RecentProjectsManager.getInstance().removePath(projectDir.systemIndependentPath)
                     } else {
+                        sessionStarting = false
+                        Disposer.dispose(currentProcess)
                         createErrorNotification(Throwable(), "Could not create project for session")
                     }
                 }
@@ -144,7 +167,27 @@ class OCTSessionService() {
         }
     }
 
+    /**
+     * Only one session at a time is supported: the message handlers of every service process share
+     * [onSessionCreated], so a second session would take over the first one's handlers.
+     */
+    private fun beginSession(): Boolean {
+        if (currentCollaborationInstances.isNotEmpty() || sessionStarting) {
+            Notifications.Bus.notify(Notification(
+                "Oct-Notifications",
+                "Another OCT session is already open",
+                if (sessionStarting) "Wait until the session that is being started is open, or cancel it."
+                else "Only one session at a time is supported. Close the current session before you create or join another one.",
+                NotificationType.ERROR
+            ))
+            return false
+        }
+        sessionStarting = true
+        return true
+    }
+
     private fun sessionCreated(sessionData: SessionData, serverUrl: String, project: Project, isHost: Boolean) {
+        sessionStarting = false
         if (sessionData.authToken != null) {
             service<AuthenticationService>().onAuthenticated(sessionData.authToken, serverUrl)
         }
@@ -161,9 +204,11 @@ class OCTSessionService() {
     }
 
     private fun createServiceProcess(serverUrl: String): OCTServiceProcess {
-        return OCTServiceProcess(serverUrl, messageHandlers.map {
+        val builtIn = messageHandlers.map {
             it.getConstructor(String::class.java, EventEmitter::class.java).newInstance(serverUrl, onSessionCreated)
-        })
+        }
+        val fromExtensions = SessionExtension.all().map { it.createMessageHandler(serverUrl, onSessionCreated) }
+        return OCTServiceProcess(serverUrl, builtIn + fromExtensions)
     }
 
     private fun createErrorNotification(e: Throwable, title: String) {
