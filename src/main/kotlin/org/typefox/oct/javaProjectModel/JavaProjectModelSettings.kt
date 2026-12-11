@@ -20,9 +20,9 @@ class JavaProjectModelSettings : PersistentStateComponent<JavaProjectModelSettin
 
     class State {
         /** Host: answer `java/getProjectModel` and broadcast model changes. */
-        var shareJavaProjectModel: Boolean = true
+        var shareJavaProjectModel: Boolean = false
         /** Guest: ask the host for its project model when joining. */
-        var useHostProjectModel: Boolean = true
+        var useHostProjectModel: Boolean = false
     }
 
     private var myState = State()
@@ -44,8 +44,8 @@ class JavaProjectModelConfigurable : Configurable {
     private var component: Component? = null
 
     private class Component {
-        val shareJavaProjectModel = JBCheckBox("Share Java project model with guests")
-        val useHostProjectModel = JBCheckBox("Use host project model when joining")
+        val shareJavaProjectModel = JBCheckBox("Share Java project model with guests (experimental)")
+        val useHostProjectModel = JBCheckBox("Use host project model when joining (experimental)")
 
         val panel: JPanel = FormBuilder.createFormBuilder()
             .addComponent(shareJavaProjectModel)

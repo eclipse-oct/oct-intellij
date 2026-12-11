@@ -102,8 +102,15 @@ class ArtifactSession(private val instance: CollaborationInstance) : ExtensionSe
                 "Allow guests to fetch the libraries of this project for this session?",
             NotificationType.INFORMATION,
         )
-        notification.addAction(NotificationAction.createSimpleExpiring("Allow") { decision.complete(true) })
-        notification.addAction(NotificationAction.createSimpleExpiring("Deny") { decision.complete(false) })
+        // Not createSimpleExpiring: it expires the notification before running the action, so the
+        // whenExpired fallback below would deny first and "Allow" would have no effect.
+        fun decide(allowed: Boolean) {
+            decision.complete(allowed)
+            notification.expire()
+        }
+        notification.addAction(NotificationAction.createSimple("Allow") { decide(true) })
+        notification.addAction(NotificationAction.createSimple("Deny") { decide(false) })
+        // Dismissed or expired otherwise (e.g. the session ended) without an answer.
         notification.whenExpired { decision.complete(false) }
         Notifications.Bus.notify(notification, instance.project)
         return decision
