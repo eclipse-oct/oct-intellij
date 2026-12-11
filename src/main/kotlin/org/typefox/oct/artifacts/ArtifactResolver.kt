@@ -1,4 +1,4 @@
-package org.typefox.oct.projectModel
+package org.typefox.oct.artifacts
 
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.diagnostic.logger
@@ -295,7 +295,7 @@ class PublicRepositories(
 }
 
 /**
- * Fetches an artifact from the host with `jvm/readArtifact`, in chunks of [ARTIFACT_CHUNK_SIZE] with
+ * Fetches an artifact from the host with `java/readArtifact`, in chunks of [ARTIFACT_CHUNK_SIZE] with
  * at most [MAX_IN_FLIGHT] requests in flight. Chunks are appended in order to a `.part` file, so an
  * interrupted transfer continues from its length.
  */

@@ -1,16 +1,16 @@
-package org.typefox.oct.projectModel.java
+package org.typefox.oct.javaProjectModel
 
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.application.WriteAction
+import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.module.EmptyModuleType
 import com.intellij.openapi.module.JavaModuleType
 import com.intellij.openapi.module.LanguageLevelUtil
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.module.ModuleType
-import com.intellij.openapi.module.EmptyModuleType
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.projectRoots.JavaSdk
@@ -32,20 +32,21 @@ import org.jetbrains.jps.model.java.JavaSourceRootProperties
 import org.jetbrains.jps.model.java.JavaSourceRootType
 import org.jetbrains.jps.model.java.JdkVersionDetector
 import org.jetbrains.jps.model.java.JpsJavaExtensionService
+import org.typefox.oct.artifacts.Artifact
+import org.typefox.oct.artifacts.ArtifactDescriber
 import org.typefox.oct.fileSystem.SessionPathMapper
-import org.typefox.oct.projectModel.*
 import java.nio.file.Path
 
 private val LOG = logger<JavaProjectModelSupport>()
 
-/** Registered in oct-jvm.xml, only if the Java plugin is present. */
+/** The only code that uses Java plugin classes. Created by [JavaProjectModelExtension]. */
 class JavaProjectModelSupport : ProjectModelSupport {
 
     // ---------------------------------------------------------------- host
 
     private class RawLibrary(val id: String, val name: String?, val classes: List<Path>, val sources: List<Path>)
 
-    override fun collect(project: Project, pathMapper: SessionPathMapper, hashes: ArtifactHashes,
+    override fun collect(project: Project, pathMapper: SessionPathMapper, artifacts: ArtifactDescriber,
                          indicator: ProgressIndicator?): CollectedProjectModel? {
         val libraries = LinkedHashMap<Library, RawLibrary>()
         val usedIds = HashSet<String>()
@@ -73,21 +74,14 @@ class JavaProjectModelSupport : ProjectModelSupport {
         fun artifact(path: Path, libraryName: String?): Artifact? = artifactsByPath.getOrPut(path) {
             indicator?.checkCanceled()
             indicator?.text2 = path.fileName.toString()
-            val fileHashes = hashes.hash(path) ?: return@getOrPut null
-            val fileName = path.fileName.toString()
-            val coordinates = CoordinatesParser.fromLibraryName(libraryName, fileName)
-                ?: CoordinatesParser.fromPath(path)
-                ?: CoordinatesParser.fromPomProperties(path)
-            artifactFiles[fileHashes.sha256] = path
-            Artifact(fileHashes.sha256, fileHashes.sha1, fileHashes.size, fileName, coordinates,
-                CoordinatesParser.repositoryHint(path))
+            artifacts.describe(path, libraryName)?.also { artifactFiles[it.sha256] = path }
         }
 
-        val jvmLibraries = LinkedHashMap<String, JvmLibrary>()
+        val javaLibraries = LinkedHashMap<String, JavaLibrary>()
         for (library in libraries.values) {
             val classes = library.classes.mapNotNull { artifact(it, library.name) }
             if (classes.isEmpty()) continue
-            jvmLibraries[library.id] = JvmLibrary(
+            javaLibraries[library.id] = JavaLibrary(
                 name = library.name ?: classes.first().fileName,
                 classes = classes,
                 sources = library.sources.mapNotNull { artifact(it, library.name) },
@@ -99,16 +93,16 @@ class JavaProjectModelSupport : ProjectModelSupport {
             // Dependencies on modules outside the shared folders are left out: they have no sources
             // there. Libraries without jars are left out as well.
             module.copy(dependencies = module.dependencies.filter {
-                if (it.module != null) it.module in moduleNames else it.library in jvmLibraries
+                if (it.module != null) it.module in moduleNames else it.library in javaLibraries
             })
         }
 
-        val model = JvmProjectModel(JVM_PROJECT_MODEL_SCHEMA_VERSION, jdk?.let(::jdkInfo), modules, jvmLibraries)
+        val model = JavaProjectModel(JAVA_PROJECT_MODEL_SCHEMA_VERSION, jdk?.let(::jdkInfo), modules, javaLibraries)
         return CollectedProjectModel(model, artifactFiles)
     }
 
     private fun collectModule(module: Module, pathMapper: SessionPathMapper,
-                              libraryId: (Library, String) -> String): JvmModule? {
+                              libraryId: (Library, String) -> String): JavaModule? {
         // Only Java modules (which Maven and Gradle imports create, also for Kotlin) are rebuilt as
         // Java modules on the guest; the folders of other modules stay in the guest's fallback module.
         if (ModuleType.get(module).id != JavaModuleType.getModuleType().id) return null
@@ -129,14 +123,14 @@ class JavaProjectModelSupport : ProjectModelSupport {
         // A module without shared content is left out entirely.
         if (contentRoots.isEmpty()) return null
 
-        val dependencies = mutableListOf<JvmDependency>()
+        val dependencies = mutableListOf<JavaDependency>()
         for (entry in rootManager.orderEntries) {
             when (entry) {
                 is ModuleOrderEntry -> dependencies.add(
-                    JvmDependency(entry.moduleName, null, scope(entry.scope), entry.isExported))
+                    JavaDependency(entry.moduleName, null, scope(entry.scope), entry.isExported))
                 is LibraryOrderEntry -> {
                     val library = entry.library ?: continue
-                    dependencies.add(JvmDependency(null, libraryId(library, module.name), scope(entry.scope), entry.isExported))
+                    dependencies.add(JavaDependency(null, libraryId(library, module.name), scope(entry.scope), entry.isExported))
                 }
                 else -> {}
             }
@@ -147,7 +141,7 @@ class JavaProjectModelSupport : ProjectModelSupport {
         } catch (_: Exception) {
             null
         }
-        return JvmModule(module.name, languageLevel, contentRoots, sourceRoots, excludedRoots, dependencies)
+        return JavaModule(module.name, languageLevel, contentRoots, sourceRoots, excludedRoots, dependencies)
     }
 
     private fun sourceRoot(folder: SourceFolder, path: String): SourceRoot? {
@@ -219,7 +213,7 @@ class JavaProjectModelSupport : ProjectModelSupport {
 
     // ---------------------------------------------------------------- guest
 
-    override fun apply(project: Project, model: JvmProjectModel, context: GuestModelContext): AppliedProjectModel =
+    override fun apply(project: Project, model: JavaProjectModel, context: GuestModelContext): AppliedProjectModel =
         JavaAppliedProjectModel(project).also { it.update(model, context) }
 }
 
@@ -241,7 +235,7 @@ class JavaAppliedProjectModel(private val project: Project) : AppliedProjectMode
     private var fallbackName: String? = null
     private var fallbackOwned = false
 
-    override fun update(model: JvmProjectModel, context: GuestModelContext) {
+    override fun update(model: JavaProjectModel, context: GuestModelContext) {
         // Resolving oct:// paths asks the host, so it happens before the write action.
         val paths = model.modules.flatMap { module ->
             module.contentRoots + module.sourceRoots.map { it.path } + module.excludedRoots
@@ -251,17 +245,17 @@ class JavaAppliedProjectModel(private val project: Project) : AppliedProjectMode
         if (jdk == null && model.jdk != null) context.onJdkMissing(model.jdk)
 
         // Modules whose content roots don't exist on the guest are left out.
-        val jvmModules = model.modules.filter { module -> module.contentRoots.any { it in files } }
+        val javaModules = model.modules.filter { module -> module.contentRoots.any { it in files } }
 
         WriteAction.runAndWait<Throwable> {
             if (project.isDisposed) return@runAndWait
             ProjectRootManagerEx.getInstanceEx(project).mergeRootsChangesDuring {
-                applyInWriteAction(model, jvmModules, files, jdk, context)
+                applyInWriteAction(model, javaModules, files, jdk, context)
             }
         }
     }
 
-    private fun applyInWriteAction(model: JvmProjectModel, jvmModules: List<JvmModule>, files: Map<String, VirtualFile>,
+    private fun applyInWriteAction(model: JavaProjectModel, javaModules: List<JavaModule>, files: Map<String, VirtualFile>,
                                    jdk: Sdk?, context: GuestModelContext) {
         val moduleManager = ModuleManager.getInstance(project)
         if (fallbackName == null) {
@@ -271,7 +265,7 @@ class JavaAppliedProjectModel(private val project: Project) : AppliedProjectMode
 
         // Shared folders that no module has as content root stay visible through the fallback module.
         // Folders that contain module roots are fine: nested content roots belong to the inner module.
-        val moduleRoots = jvmModules.flatMap { it.contentRoots }.toSet()
+        val moduleRoots = javaModules.flatMap { it.contentRoots }.toSet()
         val fallbackFolders = context.sharedFolders.filter { it !in moduleRoots }.mapNotNull { files[it] }
 
         // Removals first, so that their names are free.
@@ -279,7 +273,7 @@ class JavaAppliedProjectModel(private val project: Project) : AppliedProjectMode
             fallback?.takeIf { !it.isDisposed }?.let(moduleManager::disposeModule)
             fallback = null
         }
-        val names = jvmModules.map { it.name }.toSet()
+        val names = javaModules.map { it.name }.toSet()
         for ((name, module) in modules.entries.toList()) {
             if (name !in names) {
                 modules.remove(name)
@@ -287,17 +281,17 @@ class JavaAppliedProjectModel(private val project: Project) : AppliedProjectMode
             }
         }
 
-        for (jvmModule in jvmModules) {
-            if (jvmModule.name !in modules) {
-                modules[jvmModule.name] = moduleManager.newNonPersistentModule(
-                    freeName(jvmModule.name), JavaModuleType.getModuleType().id)
+        for (javaModule in javaModules) {
+            if (javaModule.name !in modules) {
+                modules[javaModule.name] = moduleManager.newNonPersistentModule(
+                    freeName(javaModule.name), JavaModuleType.getModuleType().id)
             }
         }
-        for (jvmModule in jvmModules) {
-            val module = modules.getValue(jvmModule.name)
+        for (javaModule in javaModules) {
+            val module = modules.getValue(javaModule.name)
             val rootModel = ModuleRootManager.getInstance(module).modifiableModel
             try {
-                configure(rootModel, jvmModule, model, files, context.artifacts)
+                configure(rootModel, javaModule, model, files, context.artifacts)
                 rootModel.commit()
             } catch (e: Throwable) {
                 rootModel.dispose()
@@ -330,20 +324,20 @@ class JavaAppliedProjectModel(private val project: Project) : AppliedProjectMode
         return candidate
     }
 
-    private fun configure(rootModel: ModifiableRootModel, jvmModule: JvmModule, model: JvmProjectModel,
+    private fun configure(rootModel: ModifiableRootModel, javaModule: JavaModule, model: JavaProjectModel,
                           files: Map<String, VirtualFile>, artifacts: Map<String, Path>) {
         // Updated in place: everything from the previous model is removed first.
         rootModel.contentEntries.forEach(rootModel::removeContentEntry)
         rootModel.orderEntries.filter { it is ModuleOrderEntry || it is LibraryOrderEntry }.forEach(rootModel::removeOrderEntry)
         rootModel.inheritSdk()
 
-        val entries = jvmModule.contentRoots.mapNotNull { path -> files[path]?.let { path to rootModel.addContentEntry(it) } }
+        val entries = javaModule.contentRoots.mapNotNull { path -> files[path]?.let { path to rootModel.addContentEntry(it) } }
         fun entryFor(path: String): ContentEntry? = entries
             .filter { (root, _) -> path == root || path.startsWith("$root/") }
             .maxByOrNull { (root, _) -> root.length }?.second
 
         val javaExtension = JpsJavaExtensionService.getInstance()
-        for (sourceRoot in jvmModule.sourceRoots) {
+        for (sourceRoot in javaModule.sourceRoots) {
             val file = files[sourceRoot.path] ?: continue
             val entry = entryFor(sourceRoot.path) ?: continue
             when (sourceRoot.kind) {
@@ -356,13 +350,13 @@ class JavaAppliedProjectModel(private val project: Project) : AppliedProjectMode
                 SourceRootKind.TEST_RESOURCE -> entry.addSourceFolder(file, JavaResourceRootType.TEST_RESOURCE)
             }
         }
-        for (excluded in jvmModule.excludedRoots) {
+        for (excluded in javaModule.excludedRoots) {
             val file = files[excluded] ?: continue
             entryFor(excluded)?.addExcludeFolder(file)
         }
 
         val libraryNames = HashSet<String>()
-        for (dependency in jvmModule.dependencies) {
+        for (dependency in javaModule.dependencies) {
             val scope = dependencyScope(dependency.scope)
             if (dependency.module != null) {
                 val target = modules[dependency.module] ?: continue
@@ -372,15 +366,15 @@ class JavaAppliedProjectModel(private val project: Project) : AppliedProjectMode
                 }
                 continue
             }
-            val jvmLibrary = model.libraries[dependency.library] ?: continue
-            var name = jvmLibrary.name
+            val javaLibrary = model.libraries[dependency.library] ?: continue
+            var name = javaLibrary.name
             var suffix = 2
-            while (!libraryNames.add(name)) name = "${jvmLibrary.name} (${suffix++})"
+            while (!libraryNames.add(name)) name = "${javaLibrary.name} (${suffix++})"
             val library = rootModel.moduleLibraryTable.createLibrary(name)
             val libraryModel = library.modifiableModel
             // Artifacts that couldn't be resolved are left out; the library keeps its other jars.
-            jvmLibrary.classes.mapNotNull { artifacts[it.sha256] }.forEach { libraryModel.addRoot(jarUrl(it), OrderRootType.CLASSES) }
-            jvmLibrary.sources.mapNotNull { artifacts[it.sha256] }.forEach { libraryModel.addRoot(jarUrl(it), OrderRootType.SOURCES) }
+            javaLibrary.classes.mapNotNull { artifacts[it.sha256] }.forEach { libraryModel.addRoot(jarUrl(it), OrderRootType.CLASSES) }
+            javaLibrary.sources.mapNotNull { artifacts[it.sha256] }.forEach { libraryModel.addRoot(jarUrl(it), OrderRootType.SOURCES) }
             libraryModel.commit()
             rootModel.findLibraryOrderEntry(library)?.let {
                 it.scope = scope
@@ -388,7 +382,7 @@ class JavaAppliedProjectModel(private val project: Project) : AppliedProjectMode
             }
         }
 
-        val languageLevel = jvmModule.languageLevel?.let { level -> LanguageLevel.entries.firstOrNull { it.name == level } }
+        val languageLevel = javaModule.languageLevel?.let { level -> LanguageLevel.entries.firstOrNull { it.name == level } }
         if (languageLevel != null) {
             rootModel.getModuleExtension(LanguageLevelModuleExtensionImpl::class.java)?.languageLevel = languageLevel
         }

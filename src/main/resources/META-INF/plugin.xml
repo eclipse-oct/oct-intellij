@@ -20,14 +20,19 @@
   <!-- Product and plugin compatibility requirements.
        Read more: https://plugins.jetbrains.com/docs/intellij/plugin-compatibility.html -->
   <depends>com.intellij.modules.platform</depends>
-  <!-- Shares the JVM project model (modules, libraries, JDK) with guests. Optional, so that the
-       plugin keeps working in IDEs without Java support. -->
-  <depends optional="true" config-file="oct-jvm.xml">com.intellij.java</depends>
+  <!-- Shares the Java project model (modules, libraries, JDK) with guests: the whole feature is
+       registered there. Optional, so that the plugin keeps working in IDEs without Java support. -->
+  <depends optional="true" config-file="oct-java.xml">com.intellij.java</depends>
 
   <extensionPoints>
-    <extensionPoint qualifiedName="org.typefox.oct.projectModelSupport"
-                    interface="org.typefox.oct.projectModel.ProjectModelSupport" dynamic="true"/>
+    <!-- Optional session features with custom messages of their own, see SessionExtension. -->
+    <extensionPoint qualifiedName="org.typefox.oct.sessionExtension"
+                    interface="org.typefox.oct.SessionExtension" dynamic="true"/>
   </extensionPoints>
+
+  <extensions defaultExtensionNs="org.typefox.oct">
+    <sessionExtension implementation="org.typefox.oct.artifacts.ArtifactSharingExtension"/>
+  </extensions>
 
   <!-- Extension points defined by the plugin.
        Read more: https://plugins.jetbrains.com/docs/intellij/plugin-extension-points.html -->
@@ -50,11 +55,6 @@
       <action id="org.typefox.oct.LogoutAction" class="org.typefox.oct.actions.LogoutAction" text="OCT Logout"
               description="Logout from oct"/>
     </group>
-    <action id="org.typefox.oct.DumpJvmProjectModel" class="org.typefox.oct.projectModel.DumpJvmProjectModelAction"
-            text="Dump OCT JVM Project Model" internal="true"
-            description="Write the JVM project model that OCT would send to guests as JSON, with size statistics">
-      <add-to-group group-id="Internal"/>
-    </action>
   </actions>
   <extensions defaultExtensionNs="com.intellij">
 
@@ -74,6 +74,14 @@
       displayName="Open Collaboration Tools"/>
 
     <applicationService serviceImplementation="org.typefox.oct.settings.OCTSettings" />
+
+    <!-- Library jar transfer between peers, used by the Java project model (oct-java.xml). -->
+    <applicationService serviceImplementation="org.typefox.oct.artifacts.ArtifactSettings"/>
+    <applicationConfigurable
+      parentId="org.typefox.oct.settings.OCTSettingsConfigurable"
+      instance="org.typefox.oct.artifacts.ArtifactConfigurable"
+      id="org.typefox.oct.artifacts.ArtifactConfigurable"
+      displayName="Libraries"/>
 
     <toolWindow factoryClass="org.typefox.oct.sessionView.SessionViewFactory" id="org.typefox.oct.sessionView"
                 anchor="left" icon="/icons/share-icon.svg" />

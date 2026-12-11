@@ -23,19 +23,22 @@ from the cheapest place that has it: its own cache, its local Maven repository o
 Maven Central, Google Maven or the Gradle Plugin Portal, and only as a last resort from the host.
 If more than 50 MB would have to come from the host, the guest is asked first.
 
-Settings (*Settings | Tools | Open Collaboration Tools*):
+Settings, on two pages under *Settings | Tools | Open Collaboration Tools*:
 
-- **Share JVM project model with guests** (host): turns the feature off. Guests then see the
-  shared folders as plain folders.
-- **Serve libraries to guests** (host): whether guests may fetch jars that are only on the
-  host's machine, e.g. company libraries: *Ask once per session*, *Always* or *Never*.
-- **Use host project model when joining**, **Download libraries from public repositories** and
-  the size above which to ask before fetching from the host (guest).
+- *Java Project Model*:
+  - **Share Java project model with guests** (host): turns the feature off. Guests then see the
+    shared folders as plain folders.
+  - **Use host project model when joining** (guest).
+- *Libraries*:
+  - **Serve libraries to guests** (host): whether guests may fetch jars that are only on the
+    host's machine, e.g. company libraries: *Ask once per session*, *Always* or *Never*.
+  - **Download libraries from public repositories** and the size above which to ask before
+    fetching from the host (guest).
 
 Only one OCT session at a time is supported per IDE.
 
 The feature needs the Java plugin; in other IDEs OCT works as before. Thanks to ErfinderLabyrinth,
-whose proof of concept started it. Design: [docs/exec-plans/active/jvm-library-sharing.md](docs/exec-plans/active/jvm-library-sharing.md).
+whose proof of concept started it. Design: [docs/exec-plans/active/java-library-sharing.md](docs/exec-plans/active/java-library-sharing.md).
 
 # known issues
 

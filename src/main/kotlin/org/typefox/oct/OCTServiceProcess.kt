@@ -71,7 +71,7 @@ class OCTServiceProcess(private val serverUrl: String, val messageHandlers: List
             .setInput(currentProcess?.inputStream)
             .setOutput(currentProcess?.outputStream)
             .configureGson { gson ->
-                binaryDataTypes.forEach {
+                (binaryDataTypes.toList() + SessionExtension.all().flatMap { it.binaryDataTypes }).forEach {
                     gson.registerTypeAdapter(it, BinaryDataAdapter(it))
                 }
             }
@@ -121,9 +121,9 @@ class OCTServiceProcess(private val serverUrl: String, val messageHandlers: List
 
 }
 
+/** The built-in binary types. Optional features add theirs through [SessionExtension.binaryDataTypes]. */
 val binaryDataTypes: Array<Class<*>> = arrayOf(
     FileContent::class.java,
-    org.typefox.oct.projectModel.ArtifactChunk::class.java,
 )
 
 class BinaryDataAdapter<T>(private val type: Class<T>) : TypeAdapter<T>() {

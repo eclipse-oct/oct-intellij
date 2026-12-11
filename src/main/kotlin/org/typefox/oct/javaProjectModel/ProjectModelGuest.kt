@@ -1,4 +1,4 @@
-package org.typefox.oct.projectModel
+package org.typefox.oct.javaProjectModel
 
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationAction
@@ -14,27 +14,27 @@ import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ui.configuration.ProjectSettingsService
-import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.LocalFileSystem
+import org.typefox.oct.artifacts.Artifact
+import org.typefox.oct.artifacts.ArtifactSession
 import org.typefox.oct.fileSystem.SessionPathMapper
-import org.typefox.oct.messageHandlers.JvmMessageHandler
-import org.typefox.oct.settings.OCTSettings
 import java.util.concurrent.TimeUnit
 
 private val LOG = logger<ProjectModelGuest>()
 
 /**
- * Guest side of the JVM project model sharing: asks the host for its model once the shared folders
- * are mounted, resolves the jars and rebuilds the modules. Applies every `jvm/projectModelChanged`
+ * Guest side of the Java project model sharing: asks the host for its model once the shared folders
+ * are mounted, resolves the jars through the [ArtifactSession] and rebuilds the modules. Applies every `java/projectModelChanged`
  * of the host the same way.
  */
 class ProjectModelGuest(
     private val project: Project,
     private val support: ProjectModelSupport,
     private val pathMapper: SessionPathMapper,
-    private val service: JvmMessageHandler.JvmService,
+    private val service: JavaMessageHandler.JavaService,
+    private val artifacts: ArtifactSession,
     private val hostId: String,
     private val sharedFolders: List<String>,
     private val fallbackModule: Module,
@@ -44,7 +44,7 @@ class ProjectModelGuest(
 
     /** The newest model; a model that was superseded while waiting for [applyLock] is skipped. */
     @Volatile
-    private var latestModel: JvmProjectModel? = null
+    private var latestModel: JavaProjectModel? = null
 
     private var applied: AppliedProjectModel? = null
     private var missingNotification: Notification? = null
@@ -56,34 +56,34 @@ class ProjectModelGuest(
     fun requestModel() {
         ApplicationManager.getApplication().executeOnPooledThread {
             val model = try {
-                service.getProjectModel(GetProjectModelParams(JVM_PROJECT_MODEL_SCHEMA_VERSION), hostId)
+                service.getProjectModel(GetProjectModelParams(JAVA_PROJECT_MODEL_SCHEMA_VERSION), hostId)
                     .get(MODEL_REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             } catch (e: Exception) {
-                // Hosts without JVM model support (VS Code, older plugin versions) answer with an
+                // Hosts without Java model support (VS Code, older plugin versions) answer with an
                 // error or not at all.
-                LOG.info("The host sent no JVM project model: ${e.message}")
+                LOG.info("The host sent no Java project model: ${e.message}")
                 return@executeOnPooledThread
             }
-            val sanitized = JvmProjectModels.sanitize(model)
+            val sanitized = JavaProjectModels.sanitize(model)
             if (sanitized == null) {
-                LOG.info(if (model == null) "The host doesn't share a JVM project model"
-                         else "Ignoring JVM project model with schema version ${model.schemaVersion}")
+                LOG.info(if (model == null) "The host doesn't share a Java project model"
+                         else "Ignoring Java project model with schema version ${model.schemaVersion}")
                 return@executeOnPooledThread
             }
             schedule(sanitized, fetchAllFromHost = false)
         }
     }
 
-    fun projectModelChanged(model: JvmProjectModel, origin: String) {
+    fun projectModelChanged(model: JavaProjectModel, origin: String) {
         // Only the host may change the model: other guests can broadcast as well.
         if (origin != hostId) {
-            LOG.warn("Ignoring JVM project model from peer $origin, which isn't the host")
+            LOG.warn("Ignoring Java project model from peer $origin, which isn't the host")
             return
         }
-        JvmProjectModels.sanitize(model)?.let { schedule(it, fetchAllFromHost = false) }
+        JavaProjectModels.sanitize(model)?.let { schedule(it, fetchAllFromHost = false) }
     }
 
-    private fun schedule(model: JvmProjectModel, fetchAllFromHost: Boolean) {
+    private fun schedule(model: JavaProjectModel, fetchAllFromHost: Boolean) {
         if (disposed) return
         latestModel = model
         ProgressManager.getInstance().run(object : Task.Backgroundable(project, "Fetching libraries", true) {
@@ -96,27 +96,18 @@ class ProjectModelGuest(
         })
     }
 
-    private fun applyModel(model: JvmProjectModel, fetchAllFromHost: Boolean, indicator: ProgressIndicator) {
-        val settings = OCTSettings.getInstance().state
-        val resolver = ArtifactResolver(
-            cacheDir = ArtifactResolver.defaultCacheDir(),
-            hashes = ArtifactHashes.getInstance(),
-            localSources = listOf(MavenLocalRepositorySource.default(), GradleCacheSource.default()),
-            repositories = if (settings.downloadLibrariesFromPublicRepositories) PublicRepositories() else null,
-            host = HostArtifactFetcher({ params -> service.readArtifact(params, hostId) }),
-        )
+    private fun applyModel(model: JavaProjectModel, fetchAllFromHost: Boolean, indicator: ProgressIndicator) {
         val result = try {
-            resolver.resolve(
-                JvmProjectModels.classArtifacts(model),
-                JvmProjectModels.sourceArtifacts(model),
+            artifacts.resolve(
+                JavaProjectModels.classArtifacts(model),
+                JavaProjectModels.sourceArtifacts(model),
                 indicator,
-                hostFetchLimit = if (fetchAllFromHost) Long.MAX_VALUE else settings.hostFetchPromptThresholdMb * 1024L * 1024L,
-                confirmHostFetch = ::confirmHostFetch,
+                fetchAllFromHost,
             )
         } catch (e: ProcessCanceledException) {
             throw e
         } catch (e: Exception) {
-            LOG.warn("Could not resolve the libraries of the JVM project model", e)
+            LOG.warn("Could not resolve the libraries of the Java project model", e)
             return
         }
 
@@ -142,28 +133,14 @@ class ProjectModelGuest(
         } catch (e: ProcessCanceledException) {
             throw e
         } catch (e: Exception) {
-            LOG.warn("Could not apply the JVM project model", e)
+            LOG.warn("Could not apply the Java project model", e)
             notify("Could not apply the host's project model", e.message ?: e.toString(), NotificationType.ERROR)
             return
         }
         showMissing(model, result.missing)
     }
 
-    private fun confirmHostFetch(count: Int, bytes: Long): Boolean {
-        var answer = false
-        ApplicationManager.getApplication().invokeAndWait {
-            answer = Messages.showYesNoDialog(
-                project,
-                "$count ${StringUtil.pluralize("library", count)} (${StringUtil.formatFileSize(bytes)}) " +
-                    "are only available from the host. Fetch them?",
-                "Fetch Libraries from Host",
-                Messages.getQuestionIcon(),
-            ) == Messages.YES
-        }
-        return answer
-    }
-
-    private fun showMissing(model: JvmProjectModel, missing: List<Artifact>) {
+    private fun showMissing(model: JavaProjectModel, missing: List<Artifact>) {
         missingNotification?.expire()
         missingNotification = null
         if (missing.isEmpty()) return

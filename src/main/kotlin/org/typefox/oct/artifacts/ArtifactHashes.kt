@@ -1,4 +1,4 @@
-package org.typefox.oct.projectModel
+package org.typefox.oct.artifacts
 
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service

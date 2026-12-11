@@ -15,7 +15,6 @@ import org.typefox.oct.actions.CopyRoomTokenAction
 import org.typefox.oct.actions.CopyRoomUrlAction
 import org.typefox.oct.messageHandlers.BaseMessageHandler
 import org.typefox.oct.messageHandlers.FileSystemMessageHandler
-import org.typefox.oct.messageHandlers.JvmMessageHandler
 import org.typefox.oct.messageHandlers.OCTMessageHandler
 import org.typefox.oct.sessionView.OCTSessionStatusBarWidgetFactory
 import org.typefox.oct.settings.OCTSettings
@@ -30,10 +29,10 @@ import com.intellij.util.io.systemIndependentPath
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 
+/** The built-in handlers. Optional features add theirs through [SessionExtension.createMessageHandler]. */
 val messageHandlers: Array<Class<out BaseMessageHandler>> = arrayOf(
     FileSystemMessageHandler::class.java,
     OCTMessageHandler::class.java,
-    JvmMessageHandler::class.java,
 )
 
 @Service
@@ -205,9 +204,11 @@ class OCTSessionService() {
     }
 
     private fun createServiceProcess(serverUrl: String): OCTServiceProcess {
-        return OCTServiceProcess(serverUrl, messageHandlers.map {
+        val builtIn = messageHandlers.map {
             it.getConstructor(String::class.java, EventEmitter::class.java).newInstance(serverUrl, onSessionCreated)
-        })
+        }
+        val fromExtensions = SessionExtension.all().map { it.createMessageHandler(serverUrl, onSessionCreated) }
+        return OCTServiceProcess(serverUrl, builtIn + fromExtensions)
     }
 
     private fun createErrorNotification(e: Throwable, title: String) {

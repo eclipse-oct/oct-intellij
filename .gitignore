@@ -36,7 +36,8 @@ bin/
 /.nb-gradle/
 
 ### VS Code ###
-.vscode/
+
+.vscode/settings.json
 
 ### Mac OS ###
 .DS_Store

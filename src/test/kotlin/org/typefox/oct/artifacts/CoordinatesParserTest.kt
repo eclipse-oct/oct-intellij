@@ -1,4 +1,4 @@
-package org.typefox.oct.projectModel
+package org.typefox.oct.artifacts
 
 import junit.framework.TestCase
 import java.nio.file.Files

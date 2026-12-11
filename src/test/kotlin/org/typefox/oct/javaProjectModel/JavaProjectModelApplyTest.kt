@@ -1,4 +1,4 @@
-package org.typefox.oct.projectModel.java
+package org.typefox.oct.javaProjectModel
 
 import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.module.JavaModuleType
@@ -16,14 +16,15 @@ import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.pom.java.LanguageLevel
+import com.intellij.testFramework.HeavyPlatformTestCase
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.PsiTestUtil
-import com.intellij.testFramework.HeavyPlatformTestCase
 import com.intellij.testFramework.VfsTestUtil
 import org.jetbrains.jps.model.java.JavaResourceRootType
 import org.jetbrains.jps.model.java.JavaSourceRootType
+import org.typefox.oct.artifacts.Artifact
+import org.typefox.oct.artifacts.ArtifactHashes
 import org.typefox.oct.fileSystem.SharedRootsPathMapper
-import org.typefox.oct.projectModel.*
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipEntry
@@ -81,9 +82,9 @@ class JavaProjectModelApplyTest : HeavyPlatformTestCase() {
         return Artifact(hashes.sha256, hashes.sha1, hashes.size, "lib-1.0.jar", null, null)
     }
 
-    private fun model(modules: List<JvmModule>) = JvmProjectModel(
-        JVM_PROJECT_MODEL_SCHEMA_VERSION, JdkInfo("999", null), modules,
-        mapOf("lib" to JvmLibrary("Maven: org.example:lib:1.0", listOf(artifact()), emptyList())),
+    private fun model(modules: List<JavaModule>) = JavaProjectModel(
+        JAVA_PROJECT_MODEL_SCHEMA_VERSION, JdkInfo("999", null), modules,
+        mapOf("lib" to JavaLibrary("Maven: org.example:lib:1.0", listOf(artifact()), emptyList())),
     )
 
     private fun context(fallback: Module) = GuestModelContext(
@@ -91,7 +92,7 @@ class JavaProjectModelApplyTest : HeavyPlatformTestCase() {
         mapOf(artifact().sha256 to jar), { missingJdks.add(it) },
     )
 
-    private val appModule = JvmModule("app", "JDK_17",
+    private val appModule = JavaModule("app", "JDK_17",
         contentRoots = listOf("root/app"),
         sourceRoots = listOf(
             SourceRoot("root/app/src/main/java", SourceRootKind.SOURCE, false, "org.example"),
@@ -100,18 +101,18 @@ class JavaProjectModelApplyTest : HeavyPlatformTestCase() {
         ),
         excludedRoots = listOf("root/app/target"),
         dependencies = listOf(
-            JvmDependency(null, "lib", DependencyScopes.COMPILE, false),
-            JvmDependency("core", null, DependencyScopes.TEST, true),
+            JavaDependency(null, "lib", DependencyScopes.COMPILE, false),
+            JavaDependency("core", null, DependencyScopes.TEST, true),
         ))
 
-    private val coreModule = JvmModule("core", null, listOf("root/core"), emptyList(), emptyList(), emptyList())
+    private val coreModule = JavaModule("core", null, listOf("root/core"), emptyList(), emptyList(), emptyList())
 
     private fun createDirs() {
         listOf("app/src/main/java", "app/src/test/java", "app/src/main/resources", "app/target", "core")
             .forEach { VfsTestUtil.createDir(shared, it) }
     }
 
-    private fun apply(model: JvmProjectModel, fallback: Module): AppliedProjectModel =
+    private fun apply(model: JavaProjectModel, fallback: Module): AppliedProjectModel =
         JavaProjectModelSupport().apply(project, model, context(fallback)).also { disposables.add(it) }
 
     fun testApplyBuildsModulesRootsLibrariesAndScopes() {

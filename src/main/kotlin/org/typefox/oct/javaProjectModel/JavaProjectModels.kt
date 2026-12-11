@@ -1,32 +1,30 @@
-package org.typefox.oct.projectModel
+package org.typefox.oct.javaProjectModel
 
 import com.google.gson.Gson
+import org.typefox.oct.artifacts.Artifact
+import org.typefox.oct.artifacts.Artifacts
 import java.security.MessageDigest
 
-object JvmProjectModels {
+object JavaProjectModels {
 
-    private val SHA256 = Regex("[0-9a-f]{64}")
-    private val SHA1 = Regex("[0-9a-f]{40}")
-    /** A plain file name: no separators, not `.` or `..`. */
-    private val FILE_NAME = Regex("[A-Za-z0-9_.+\\-]+")
     private val SOURCE_KINDS = setOf(SourceRootKind.SOURCE, SourceRootKind.TEST, SourceRootKind.RESOURCE, SourceRootKind.TEST_RESOURCE)
     private val SCOPES = setOf(DependencyScopes.COMPILE, DependencyScopes.TEST, DependencyScopes.RUNTIME, DependencyScopes.PROVIDED)
 
     /**
      * Guest: checks a model a host sent. Fills in fields Gson left `null`, and drops everything a
-     * well-behaved host never sends, in particular anything that could escape a directory: artifact
-     * file names and coordinates become parts of local paths and URLs, protocol paths become `oct://` paths.
+     * well-behaved host never sends, in particular anything that could escape a directory: protocol
+     * paths become `oct://` paths, and artifacts are checked by [Artifacts.sanitize].
      * Returns `null` if the model has an unknown schema version.
      */
-    fun sanitize(model: JvmProjectModel?): JvmProjectModel? {
-        if (model == null || model.schemaVersion != JVM_PROJECT_MODEL_SCHEMA_VERSION) return null
+    fun sanitize(model: JavaProjectModel?): JavaProjectModel? {
+        if (model == null || model.schemaVersion != JAVA_PROJECT_MODEL_SCHEMA_VERSION) return null
 
         val libraries = (n(model.libraries) ?: emptyMap()).mapNotNull { (id, library) ->
             if (n(id) == null || n(library) == null) return@mapNotNull null
-            id to JvmLibrary(
+            id to JavaLibrary(
                 name = n(library.name) ?: id,
-                classes = sanitizeArtifacts(library.classes),
-                sources = sanitizeArtifacts(library.sources),
+                classes = Artifacts.sanitize(library.classes),
+                sources = Artifacts.sanitize(library.sources),
             )
         }.toMap()
 
@@ -35,11 +33,11 @@ object JvmProjectModels {
             .distinctBy { it.name }
         val moduleNames = modules.map { it.name }.toSet()
 
-        return JvmProjectModel(
+        return JavaProjectModel(
             schemaVersion = model.schemaVersion,
             jdk = model.jdk?.takeIf { n(it.version)?.toIntOrNull() != null }?.let { JdkInfo(it.version, it.vendor) },
             modules = modules.map { module ->
-                JvmModule(
+                JavaModule(
                     name = module.name,
                     languageLevel = module.languageLevel,
                     contentRoots = (n(module.contentRoots) ?: emptyList()).filter { isSafeProtocolPath(it) },
@@ -65,40 +63,21 @@ object JvmProjectModels {
      */
     private fun <T> n(value: T): T? = value
 
-    private fun sanitizeArtifacts(artifacts: List<Artifact?>?): List<Artifact> =
-        (artifacts ?: emptyList()).filterNotNull().filter { artifact ->
-            n(artifact.sha256)?.matches(SHA256) == true &&
-                n(artifact.sha1)?.matches(SHA1) == true &&
-                artifact.size >= 0 &&
-                n(artifact.fileName)?.matches(FILE_NAME) == true && artifact.fileName != "." && artifact.fileName != ".."
-        }.map { artifact ->
-            artifact.copy(
-                coordinates = artifact.coordinates?.takeIf { isSafe(it) },
-                repositoryHint = artifact.repositoryHint?.takeIf { it.matches(CoordinatesParser.SAFE_SEGMENT) },
-            )
-        }
-
-    private fun isSafe(coordinates: Coordinates): Boolean {
-        fun safe(value: String?) = value != null && value.matches(CoordinatesParser.SAFE_SEGMENT) && !value.contains("..")
-        return safe(coordinates.group) && safe(coordinates.artifact) && safe(coordinates.version) &&
-            safe(coordinates.extension) && (coordinates.classifier == null || safe(coordinates.classifier))
-    }
-
     fun isSafeProtocolPath(path: String?): Boolean {
         if (path.isNullOrEmpty() || path.startsWith("/") || path.contains('\\')) return false
         return path.split('/').none { it.isEmpty() || it == "." || it == ".." }
     }
 
     /** Hash of the model's JSON. The host only broadcasts a model whose hash changed. */
-    fun hash(model: JvmProjectModel): String {
+    fun hash(model: JavaProjectModel): String {
         val json = Gson().toJson(model)
         return MessageDigest.getInstance("SHA-256").digest(json.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
     /** All class artifacts of the model, once per SHA-256. */
-    fun classArtifacts(model: JvmProjectModel): List<Artifact> =
+    fun classArtifacts(model: JavaProjectModel): List<Artifact> =
         model.libraries.values.flatMap { it.classes }.distinctBy { it.sha256 }
 
-    fun sourceArtifacts(model: JvmProjectModel): List<Artifact> =
+    fun sourceArtifacts(model: JavaProjectModel): List<Artifact> =
         model.libraries.values.flatMap { it.sources }.distinctBy { it.sha256 }
 }

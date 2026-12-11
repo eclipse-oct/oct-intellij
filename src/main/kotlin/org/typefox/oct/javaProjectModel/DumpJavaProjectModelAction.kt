@@ -1,4 +1,4 @@
-package org.typefox.oct.projectModel
+package org.typefox.oct.javaProjectModel
 
 import com.google.gson.GsonBuilder
 import com.intellij.notification.Notification
@@ -13,6 +13,9 @@ import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.Task
 import com.intellij.openapi.util.text.StringUtil
+import org.typefox.oct.artifacts.ArtifactHashes
+import org.typefox.oct.artifacts.LocalArtifactDescriber
+import org.typefox.oct.artifacts.PublicRepositories
 import org.typefox.oct.fileSystem.SharedRootsPathMapper
 import org.typefox.oct.fileSystem.WorkspaceFileSystemService
 import java.io.ByteArrayOutputStream
@@ -25,26 +28,26 @@ import java.util.zip.GZIPOutputStream
  * and reports its size (raw and gzip), the share of jars with coordinates and of jars on Maven
  * Central, and the time to collect and hash.
  */
-class DumpJvmProjectModelAction : AnAction() {
+class DumpJavaProjectModelAction : AnAction() {
 
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
 
     override fun update(e: AnActionEvent) {
-        e.presentation.isEnabled = e.project != null && ProjectModelSupport.find() != null
+        e.presentation.isEnabled = e.project != null
     }
 
     override fun actionPerformed(e: AnActionEvent) {
         val project = e.project ?: return
-        val support = ProjectModelSupport.find() ?: return
-        ProgressManager.getInstance().run(object : Task.Backgroundable(project, "Dumping OCT JVM project model", true) {
+        val support: ProjectModelSupport = JavaProjectModelSupport()
+        ProgressManager.getInstance().run(object : Task.Backgroundable(project, "Dumping OCT Java project model", true) {
             override fun run(indicator: ProgressIndicator) {
                 val pathMapper = SharedRootsPathMapper(project.service<WorkspaceFileSystemService>().selectRoots())
                 val start = System.currentTimeMillis()
                 // Hashes freshly, so that the time includes hashing.
-                val collected = support.collect(project, pathMapper, ArtifactHashes(), indicator)
+                val collected = support.collect(project, pathMapper, LocalArtifactDescriber(ArtifactHashes()), indicator)
                 val collectMillis = System.currentTimeMillis() - start
                 if (collected == null) {
-                    notify("No JVM modules in the shared folders")
+                    notify("No Java modules in the shared folders")
                     return
                 }
                 val model = collected.model
@@ -52,8 +55,8 @@ class DumpJvmProjectModelAction : AnAction() {
                 val compactJson = GsonBuilder().create().toJson(model).toByteArray()
                 val gzipped = ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(compactJson) } }.size()
 
-                val artifacts = (JvmProjectModels.classArtifacts(model) + JvmProjectModels.sourceArtifacts(model)).distinctBy { it.sha256 }
-                val classArtifacts = JvmProjectModels.classArtifacts(model)
+                val artifacts = (JavaProjectModels.classArtifacts(model) + JavaProjectModels.sourceArtifacts(model)).distinctBy { it.sha256 }
+                val classArtifacts = JavaProjectModels.classArtifacts(model)
                 val withCoordinates = classArtifacts.count { it.coordinates != null }
 
                 indicator.text = "Checking Maven Central"
@@ -75,7 +78,7 @@ class DumpJvmProjectModelAction : AnAction() {
                     }
                 }
 
-                val file = Paths.get(PathManager.getLogPath(), "oct-jvm-project-model.json")
+                val file = Paths.get(PathManager.getLogPath(), "oct-java-project-model.json")
                 Files.writeString(file, json)
                 notify("""
                     Wrote $file<br>
@@ -89,7 +92,7 @@ class DumpJvmProjectModelAction : AnAction() {
 
             private fun notify(content: String) {
                 Notifications.Bus.notify(
-                    Notification(NOTIFICATION_GROUP, "OCT JVM project model", content, NotificationType.INFORMATION), project)
+                    Notification(NOTIFICATION_GROUP, "OCT Java project model", content, NotificationType.INFORMATION), project)
             }
         })
     }

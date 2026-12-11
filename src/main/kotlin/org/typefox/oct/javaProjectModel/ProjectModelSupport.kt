@@ -1,25 +1,24 @@
-package org.typefox.oct.projectModel
+package org.typefox.oct.javaProjectModel
 
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.extensions.ExtensionPointName
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.project.Project
+import org.typefox.oct.artifacts.ArtifactDescriber
 import org.typefox.oct.fileSystem.SessionPathMapper
 import java.nio.file.Path
 
 /**
- * Reads and rebuilds the JVM project model. Implemented by
- * [org.typefox.oct.projectModel.java.JavaProjectModelSupport], which is only registered if the Java
- * plugin is present: this interface must not reference Java plugin classes.
+ * Reads and rebuilds the Java project model in the IDE. Implemented by [JavaProjectModelSupport];
+ * [ProjectModelHost] and [ProjectModelGuest] only use this interface, so that tests can replace it.
  */
 interface ProjectModelSupport {
 
     /**
-     * Host: collects the project model. Runs in the background; jars are hashed through [hashes].
-     * Returns `null` if the project has no JVM modules in the shared folders.
+     * Host: collects the project model. Runs in the background; jars are described (hashed) through
+     * [artifacts]. Returns `null` if the project has no Java modules in the shared folders.
      */
-    fun collect(project: Project, pathMapper: SessionPathMapper, hashes: ArtifactHashes,
+    fun collect(project: Project, pathMapper: SessionPathMapper, artifacts: ArtifactDescriber,
                 indicator: ProgressIndicator?): CollectedProjectModel?
 
     /**
@@ -27,21 +26,14 @@ interface ProjectModelSupport {
      * resolves roots through [GuestModelContext.pathMapper] and then changes the project in one
      * write action.
      */
-    fun apply(project: Project, model: JvmProjectModel, context: GuestModelContext): AppliedProjectModel
+    fun apply(project: Project, model: JavaProjectModel, context: GuestModelContext): AppliedProjectModel
 
     /** Host: calls [listener] whenever the project model may have changed. */
     fun onModelChanged(project: Project, listener: () -> Unit): Disposable
-
-    companion object {
-        val EP_NAME: ExtensionPointName<ProjectModelSupport> =
-            ExtensionPointName.create("org.typefox.oct.projectModelSupport")
-
-        fun find(): ProjectModelSupport? = EP_NAME.extensionList.firstOrNull()
-    }
 }
 
 /** A model, and the local files of all artifacts it references (key: SHA-256). */
-class CollectedProjectModel(val model: JvmProjectModel, val artifactFiles: Map<String, Path>)
+class CollectedProjectModel(val model: JavaProjectModel, val artifactFiles: Map<String, Path>)
 
 class GuestModelContext(
     val pathMapper: SessionPathMapper,
@@ -61,5 +53,5 @@ class GuestModelContext(
 /** The modules created for a model. Disposing them removes the modules. */
 interface AppliedProjectModel : Disposable {
     /** Applies a newer model: modules are matched by name, updated in place, created or removed. */
-    fun update(model: JvmProjectModel, context: GuestModelContext)
+    fun update(model: JavaProjectModel, context: GuestModelContext)
 }

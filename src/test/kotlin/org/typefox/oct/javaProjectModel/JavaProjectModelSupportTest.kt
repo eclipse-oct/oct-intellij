@@ -1,4 +1,4 @@
-package org.typefox.oct.projectModel.java
+package org.typefox.oct.javaProjectModel
 
 import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.module.JavaModuleType
@@ -20,8 +20,11 @@ import com.intellij.testFramework.PsiTestUtil
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase
 import org.jetbrains.jps.model.java.JavaResourceRootType
 import org.jetbrains.jps.model.java.JavaSourceRootType
+import org.typefox.oct.SessionExtension
+import org.typefox.oct.artifacts.ArtifactHashes
+import org.typefox.oct.artifacts.Coordinates
+import org.typefox.oct.artifacts.LocalArtifactDescriber
 import org.typefox.oct.fileSystem.SharedRootsPathMapper
-import org.typefox.oct.projectModel.*
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipEntry
@@ -56,7 +59,8 @@ class JavaProjectModelSupportTest : LightJavaCodeInsightFixtureTestCase() {
     }
 
     fun testRegisteredThroughOptionalDescriptor() {
-        assertTrue(ProjectModelSupport.find() is JavaProjectModelSupport)
+        assertTrue(SessionExtension.all().any { it is JavaProjectModelExtension })
+        assertNotNull(JavaProjectModelSettings.getInstance())
     }
 
     fun testCollectDescribesModuleAndLibraryWithoutHostPaths() {
@@ -67,7 +71,7 @@ class JavaProjectModelSupportTest : LightJavaCodeInsightFixtureTestCase() {
             .first { it.libraryName == "Maven: org.example:lib:1.0" }.library!!
         try {
             val collected = JavaProjectModelSupport().collect(project, SharedRootsPathMapper(mapOf("root" to root.parent)),
-                ArtifactHashes(), null)!!
+                LocalArtifactDescriber(ArtifactHashes()), null)!!
             val model = collected.model
             val module = model.modules.single { it.name == module.name }
             assertTrue(module.contentRoots.all { it.startsWith("root") })
